@@ -1,9 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useIsFeedConnected } from "../components/ConnectionIndicator.tsx";
-import { MobileAccountBar, MobileTradingPanel } from "../components/MobileTradingPanel.tsx";
-import { DepositModal } from "../components/DepositModal.tsx";
+import { MobileTradingPanel } from "../components/MobileTradingPanel.tsx";
+import { TeleTradeHeader } from "../components/TeleTradeHeader.tsx";
+import { ChallengeTiersModal } from "../components/ChallengeTiersModal.tsx";
+import { PayoutModal } from "../components/PayoutModal.tsx";
 import { UserProfileModal } from "../components/UserProfileModal.tsx";
+import { hapticImpact } from "../lib/telegram.ts";
 import { useAuthStore as useAppAuth } from "../services/auth.ts";
 import {
   OrderConfirmDialog,
@@ -49,7 +52,6 @@ import {
   type Timeframe,
 } from "./trading/constants.ts";
 import { DOMPanel } from "./trading/DOMPanel.tsx";
-import { MarketClosedBanner } from "./trading/MarketClosedBanner.tsx";
 import { OrderPanel } from "./trading/OrderPanel.tsx";
 import { ReplayScrubber } from "./trading/ReplayScrubber.tsx";
 import { useReplayChartData } from "./trading/useReplayChartData.ts";
@@ -211,8 +213,9 @@ export function TradingPage() {
     });
   }, []);
 
-  // Deposit Modal State
-  const [isDepositOpen, setIsDepositOpen] = useState(false);
+  // TeleTrade Modals State
+  const [isTiersOpen, setIsTiersOpen] = useState(false);
+  const [isPayoutOpen, setIsPayoutOpen] = useState(false);
   const { isProfileModalOpen, setIsProfileModalOpen } = useAppAuth();
 
   // (#6) Position modify dialog
@@ -388,10 +391,6 @@ export function TradingPage() {
   const { data: orders = [] } = useOrders(activeAccountId);
   const chartPositions = chartPrefs.overlayPositionsOnChart ? positions : [];
   const chartOrders = chartPrefs.overlayPositionsOnChart ? orders : [];
-  const positionPnl = useMemo(
-    () => positions.reduce((sum, position) => sum + (position.unrealizedPnl || 0), 0),
-    [positions],
-  );
 
   // (#26) Trade journal
   const { data: journalData, isLoading: journalLoading } = useJournalEntries(activeAccountId);
@@ -417,17 +416,13 @@ export function TradingPage() {
   const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
-      {/* ── Mobile Account Bar (small screens only) ────── */}
-      <div className="md:hidden">
-        <MobileAccountBar
-          balance={account?.balance ?? 0}
-          equity={account?.equity ?? account?.balance ?? 0}
-          margin={account?.margin ?? 0}
-          pnl={positionPnl}
-          onOpenDeposit={() => setIsDepositOpen(true)}
-        />
-      </div>
+    <div className="flex flex-col h-full overflow-hidden bg-[#0E1621]">
+      {/* ── TeleTrade Top Header (Logo, Live Equity, Drawdown & Target Bars) ── */}
+      <TeleTradeHeader
+        account={account}
+        onOpenTiers={() => setIsTiersOpen(true)}
+        onOpenPayout={() => setIsPayoutOpen(true)}
+      />
 
       {/* ── Top Toolbar ──────────────────────────────────── */}
       <ChartToolbar
@@ -467,15 +462,15 @@ export function TradingPage() {
         onToggleStayInDrawingMode={() =>
           updateChartPreferences({ stayInDrawingMode: !chartPrefs.stayInDrawingMode })
         }
-        onOpenDeposit={() => setIsDepositOpen(true)}
+        onOpenDeposit={() => setIsTiersOpen(true)}
       />
 
       {/* ── Main Layout ──────────────────────────────────── */}
       <div className="flex flex-col md:flex-row flex-1 overflow-hidden">
         {/* Chart + Bottom Panel */}
         <div className="flex flex-col flex-1 min-w-0">
-          {/* Chart Area */}
-          <div className="flex-1 min-h-[200px] relative">
+          {/* Chart Area (strictly LTR so candlesticks & prices render cleanly inside RTL) */}
+          <div className="flex-1 min-h-[200px] relative" dir="ltr">
             <ChartPanel
               candles={replayCandles ?? candles}
               selectedSymbol={selectedSymbol}
@@ -631,50 +626,75 @@ export function TradingPage() {
         )}
       </div>
 
-      {/* ── Mobile Trading Panel (small screens only) ──── */}
+      {/* ── Mobile Trading Bottom Sheet (small screens only) ──── */}
       <div className="md:hidden">
         {!mobilePanelOpen && (
           <button
-            onClick={() => setMobilePanelOpen(true)}
-            className="fixed bottom-20 right-4 z-40 bg-primary text-primary-foreground rounded-full w-14 h-14 flex items-center justify-center shadow-lg active:scale-95 transition-transform"
+            onClick={() => {
+              hapticImpact("medium");
+              setMobilePanelOpen(true);
+            }}
+            className="fixed bottom-5 left-4 z-40 flex items-center gap-2 rounded-full bg-[#2AABEE] hover:bg-[#229ED9] text-white px-5 h-12 font-bold text-sm shadow-xl shadow-[#2AABEE]/30 active:scale-95 transition-transform"
           >
-            <span className="text-2xl font-bold">$</span>
+            <span>تداول الآن</span>
           </button>
         )}
         {mobilePanelOpen && (
-          <div className="fixed inset-x-0 bottom-0 z-50 max-h-[70vh] overflow-y-auto bg-card border-t border-border rounded-t-2xl shadow-2xl safe-area-bottom">
-            <div className="flex justify-center py-1">
-              <button
-                onClick={() => setMobilePanelOpen(false)}
-                className="w-10 h-1.5 rounded-full bg-muted-foreground/30"
+          <div
+            className="fixed inset-0 z-50 flex flex-col justify-end bg-black/60 backdrop-blur-xs"
+            onClick={() => setMobilePanelOpen(false)}
+          >
+            <div
+              className="w-full max-h-[82vh] overflow-y-auto bg-[#17212B] border-t border-[#232E3C] rounded-t-3xl shadow-2xl safe-area-bottom animate-slide-up"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex justify-center py-2.5">
+                <button
+                  onClick={() => setMobilePanelOpen(false)}
+                  className="w-10 h-1.5 rounded-full bg-[#232E3C]"
+                  aria-label="إغلاق"
+                />
+              </div>
+              <MobileTradingPanel
+                symbol={selectedSymbol}
+                bid={tick?.bid}
+                ask={tick?.ask}
+                positions={positions || []}
+                accountBalance={account?.balance ?? 0}
+                onOpenDeposit={() => {
+                  setMobilePanelOpen(false);
+                  setIsTiersOpen(true);
+                }}
+                onPlaceOrder={(order) => {
+                  if (!activeAccountId) {
+                    toast.warning("لا يوجد حساب تحدي", "اشترك في إحدى باقات التحدي للبدء.");
+                    setMobilePanelOpen(false);
+                    setIsTiersOpen(true);
+                    return;
+                  }
+                  if (oneClick) {
+                    api
+                      .placeOrder({ ...order, accountId: activeAccountId } as PlaceOrderInput)
+                      .then(() => {
+                        playTradeSound();
+                        handleFirstTrade();
+                        toast.success("تم تنفيذ الأمر", `${order.side === "BUY" ? "شراء" : "بيع"} ${order.quantity} ${order.symbol}`);
+                      })
+                      .catch((err: unknown) => {
+                        toast.error("فشل الأمر", getErrorMessage(err));
+                      });
+                    setMobilePanelOpen(false);
+                    return;
+                  }
+                  setConfirmOrder({
+                    ...order,
+                    _submit: () =>
+                      api.placeOrder({ ...order, accountId: activeAccountId } as PlaceOrderInput),
+                  });
+                  setMobilePanelOpen(false);
+                }}
               />
             </div>
-            <MobileTradingPanel
-              symbol={selectedSymbol}
-              bid={tick?.bid}
-              ask={tick?.ask}
-              positions={positions || []}
-              accountBalance={account?.balance ?? 0}
-              onOpenDeposit={() => {
-                setMobilePanelOpen(false);
-                setIsDepositOpen(true);
-              }}
-              onPlaceOrder={(order) => {
-                if (oneClick) {
-                  api
-                    .placeOrder({ ...order, accountId: activeAccountId! } as PlaceOrderInput)
-                    .catch(() => {});
-                  setMobilePanelOpen(false);
-                  return;
-                }
-                setConfirmOrder({
-                  ...order,
-                  _submit: () =>
-                    api.placeOrder({ ...order, accountId: activeAccountId! } as PlaceOrderInput),
-                });
-                setMobilePanelOpen(false);
-              }}
-            />
           </div>
         )}
       </div>
@@ -716,11 +736,16 @@ export function TradingPage() {
         symbolInfo={symbolInfo}
         loading={confirmLoading}
       />
-      <DepositModal isOpen={isDepositOpen} onClose={() => setIsDepositOpen(false)} />
+      <ChallengeTiersModal isOpen={isTiersOpen} onClose={() => setIsTiersOpen(false)} />
+      <PayoutModal
+        isOpen={isPayoutOpen}
+        onClose={() => setIsPayoutOpen(false)}
+        account={account}
+      />
       <UserProfileModal
         isOpen={isProfileModalOpen}
         onClose={() => setIsProfileModalOpen(false)}
-        onOpenDeposit={() => setIsDepositOpen(true)}
+        onOpenDeposit={() => setIsTiersOpen(true)}
       />
     </div>
   );

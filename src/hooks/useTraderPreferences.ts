@@ -54,7 +54,7 @@ export function useTraderPreferences() {
 
     api
       .getPreferences()
-      .then((serverPrefs) => {
+      .then((serverPrefs: any) => {
         if (serverPrefs && typeof serverPrefs === "object") {
           const merged = { ...serverPrefs, ...local };
           setPrefs(merged);

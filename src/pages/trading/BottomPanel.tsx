@@ -181,12 +181,11 @@ export function BottomPanel({
     icon: typeof Clock;
     count?: number;
   }[] = [
-    { key: "positions", label: "Positions", icon: TrendingUp, count: openPositions.length },
-    { key: "orders", label: "Orders", icon: Clock, count: pendingOrders.length },
-    { key: "history", label: "Trade History", icon: History },
-    // { key: "journal", label: "Journal", icon: BookOpen }, // hidden pending QA (PS-285)
-    { key: "calendar", label: "Calendar", icon: Globe },
-    { key: "news", label: "News", icon: Newspaper },
+    { key: "positions", label: "الصفقات المفتوحة", icon: TrendingUp, count: openPositions.length },
+    { key: "orders", label: "الأوامر المعلقة", icon: Clock, count: pendingOrders.length },
+    { key: "history", label: "سجل الصفقات", icon: History },
+    { key: "calendar", label: "الأخبار الاقتصادية", icon: Globe },
+    { key: "news", label: "الأخبار", icon: Newspaper },
     ...(aiTraderEnabled ? [{ key: "ai-trader" as const, label: "AI Trader", icon: Bot }] : []),
   ];
 
@@ -340,44 +339,57 @@ function TradeHistoryTable({ accountId }: { accountId: string | null }) {
       <table className="w-full text-[11px]">
         <thead className="sticky top-0 bg-card z-10">
           <tr>
-            <th>Closed</th>
-            <th>Symbol</th>
-            <th>Side</th>
-            <th>Volume</th>
-            <th>Entry</th>
-            <th>Exit</th>
-            <th>Commission</th>
-            <th>Gross P&L</th>
-            <th>Net P&L</th>
+            <th>الإغلاق</th>
+            <th>الرمز</th>
+            <th>الاتجاه</th>
+            <th>الحجم</th>
+            <th>الدخول</th>
+            <th>الخروج</th>
+            <th>المدة</th>
+            <th>مطابقة التحدي</th>
+            <th>صافي الربح</th>
           </tr>
         </thead>
         <tbody>
           {trades.map((t) => {
             const comm = t.commission ?? 0;
             const gross = t.realizedPnl ?? 0;
-            const net = gross - comm;
+            const net = t.netPnl ?? gross - comm;
+            const hold = t.holdSeconds ?? null;
+            const qualified = t.qualifiesForTarget !== false;
             return (
               <tr key={t.id} className="hover:bg-secondary/30">
-                <td className="text-muted-foreground font-mono">
+                <td className="text-muted-foreground font-mono ltr-nums">
                   {formatDate(t.closedAt || t.openedAt)}
                 </td>
-                <td className="font-semibold">{t.symbolName}</td>
-                <td className={t.side === "LONG" ? "text-buy" : "text-sell"}>{t.side}</td>
-                <td className="font-mono">{t.quantity}</td>
-                <td className="font-mono">{t.entryPrice ? formatNumber(t.entryPrice, 5) : "--"}</td>
-                <td className="font-mono">{t.exitPrice ? formatNumber(t.exitPrice, 5) : "--"}</td>
-                <td className="font-mono text-muted-foreground">
-                  {comm > 0 ? `-${comm.toFixed(2)}` : "0.00"}
+                <td className="font-semibold ltr-nums">{t.symbolName}</td>
+                <td className={t.side === "LONG" ? "text-[#31B545] font-bold" : "text-[#E53935] font-bold"}>
+                  {t.side === "LONG" ? "شراء" : "بيع"}
                 </td>
-                <td
-                  className={cn(
-                    "font-mono",
-                    gross >= 0 ? "text-success/70" : "text-destructive/70",
-                  )}
-                >
-                  {`${gross >= 0 ? "+" : ""}${gross.toFixed(2)}`}
+                <td className="font-mono ltr-nums">{t.quantity}</td>
+                <td className="font-mono ltr-nums">{t.entryPrice ? formatNumber(t.entryPrice, 5) : "--"}</td>
+                <td className="font-mono ltr-nums">{t.exitPrice ? formatNumber(t.exitPrice, 5) : "--"}</td>
+                <td className="font-mono ltr-nums text-muted-foreground">
+                  {hold != null ? `${hold}ث` : "--"}
                 </td>
-                <td className={cn("font-mono font-semibold", pnlClass(net))}>
+                <td>
+                  <span
+                    className={cn(
+                      "rounded-full px-2 py-0.5 text-[9px] font-bold",
+                      qualified
+                        ? "bg-[#31B545]/15 text-[#31B545]"
+                        : "bg-amber-500/15 text-amber-400",
+                    )}
+                    title={
+                      qualified
+                        ? `محتسب للهدف: $${Number(t.cappedTargetProfit ?? net).toFixed(2)}`
+                        : "صفقة أقل من 30 ثانية — غير محتسبة في هدف الربح"
+                    }
+                  >
+                    {qualified ? "مؤهلة" : "<30ث"}
+                  </span>
+                </td>
+                <td className={cn("font-mono font-bold ltr-nums", pnlClass(net))}>
                   {`${net >= 0 ? "+" : ""}${net.toFixed(2)}`}
                 </td>
               </tr>

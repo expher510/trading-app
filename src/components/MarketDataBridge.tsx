@@ -3,6 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useAuthStore, useTradingStore } from "../services/store.tsx";
 import { wsClient } from "../services/ws.ts";
 import { queryKeys } from "../services/queries.ts";
+import { toast } from "../services/toast.ts";
+import { hapticNotification } from "../lib/telegram.ts";
 import type { Position, Order } from "../services/schemas.ts";
 
 /**
@@ -224,6 +226,28 @@ export function MarketDataBridge() {
         });
         // Live equity/balance is already in the zustand store — no HTTP refetch needed.
         // Invalidating here caused a 429 flood (one refetch per market tick per second).
+      }
+      if (wsEvent.eventType === "ChallengeStatusChanged") {
+        const statusEv = wsEvent as AccountWsEvent & { status?: string; message?: string };
+        if (statusEv.status === "PASSED") {
+          hapticNotification("success");
+          toast.success("مبروك! اجتزت التحدي", statusEv.message || "يمكنك الآن طلب سحب الأرباح.");
+        } else if (statusEv.status === "FAILED") {
+          hapticNotification("error");
+          toast.error("تنبيه تراجع الحساب", statusEv.message || "تم إغلاق الحساب بسبب تجاوز حد الخسارة.");
+        }
+        loadAccounts();
+        if (wsEvent.accountId) {
+          queryClient.invalidateQueries({ queryKey: queryKeys.trading.positions(wsEvent.accountId) });
+          queryClient.invalidateQueries({ queryKey: queryKeys.trading.orders(wsEvent.accountId) });
+          queryClient.invalidateQueries({ queryKey: ["closedPositions", wsEvent.accountId] });
+        }
+      }
+      if (wsEvent.eventType === "ChallengeActivated") {
+        const actEv = wsEvent as AccountWsEvent & { message?: string };
+        hapticNotification("success");
+        toast.success("تم تفعيل حساب التحدي", actEv.message || "تم تأكيد الدفع بنجاح!");
+        loadAccounts();
       }
       if (["AccountFailed", "AccountPassed", "AccountFrozen"].includes(wsEvent.eventType)) {
         loadAccounts();

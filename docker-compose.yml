@@ -1,24 +1,74 @@
 services:
-  trading-app:
+  teletrade-app:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: trading_app
+    container_name: teletrade_app
     restart: unless-stopped
-    ports:
-      - "3001:3001"
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.trading-app.rule=Host(`trade.fxengen.com`)"
-      - "traefik.http.routers.trading-app.entrypoints=websecure"
-      - "traefik.http.routers.trading-app.tls.certresolver=letsencrypt"
-      - "traefik.http.services.trading-app.loadbalancer.server.port=3001"
     env_file:
       - .env
-    volumes:
-      - ./data:/app/data
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.teletrade.rule=Host(`${TRAEFIK_DOMAIN:-teletrade.local}`)"
+      - "traefik.http.routers.teletrade.entrypoints=websecure"
+      - "traefik.http.routers.teletrade.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.teletrade.middlewares=teletrade-compress"
+      - "traefik.http.middlewares.teletrade-compress.compress=true"
+      - "traefik.http.services.teletrade.loadbalancer.server.port=3001"
+    networks:
+      - teletrade_net
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3001/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 25s
+
+  # Local PostgreSQL (comment out this service if using external Supabase DATABASE_URL)
+  postgres:
+    image: postgres:16-alpine
+    container_name: teletrade_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-teletrade}
+      POSTGRES_USER: ${POSTGRES_USER:-teletrade}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-teletrade_change_me}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - teletrade_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-teletrade} -d ${POSTGRES_DB:-teletrade}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: teletrade_redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    networks:
+      - teletrade_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  pg_data:
+  redis_data:
+
+networks:
+  teletrade_net:
+    driver: bridge

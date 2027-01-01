@@ -681,7 +681,7 @@ export function useModifyOrder() {
 // ── Firm Branding ──
 // Hostname-scoped so visiting the demo site or another firm never contaminates
 // a real firm's cached branding.
-const FIRM_CACHE_KEY = `propsim:firm-cache:v2:${typeof window !== "undefined" ? window.location.hostname : "ssr"}`;
+const FIRM_CACHE_KEY = `teletrade:cache:v1:${typeof window !== "undefined" ? window.location.hostname : "ssr"}`;
 
 type CachedFirm = { data: unknown; cachedAt: number };
 
@@ -768,7 +768,7 @@ export function useCreateAiTraderPlan() {
         deterministicMode?: boolean;
         readOnlyMode?: boolean;
       };
-    }) => api.createAiTraderPlan(data),
+    }) => api.createAiTraderPlan(data) as Promise<{ autoExecuted?: boolean }>,
     onSuccess: (result, vars) => {
       qc.invalidateQueries({
         queryKey: ["ai-trader", "history", vars.accountId],

@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from "react";
 import {
   ShieldCheck,
-  Lock,
   Eye,
   EyeOff,
   LogOut,
@@ -390,7 +389,7 @@ export function AdminPage() {
             </div>
             <div>
               <h1 className="text-base font-bold text-white leading-tight">لوحة تحكم الإدارة</h1>
-              <p className="text-[11px] text-neutral-400">Trading MiniApp Admin Portal</p>
+              <p className="text-[11px] text-neutral-400">TeleTrade Admin Portal</p>
             </div>
           </div>
 

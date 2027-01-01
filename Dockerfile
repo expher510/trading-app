@@ -1,41 +1,33 @@
-# ── Dockerfile for Trading MiniApp & Internal Backend ──
-FROM node:22-bookworm-slim AS base
-
-# Install curl for healthcheck & build tools for native bindings
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    python3 \
-    make \
-    g++ \
-    && rm -rf /var/lib/apt/lists/*
+# ── TeleTrade Production Multi-Stage Dockerfile ──
+FROM node:22-bookworm-slim AS builder
 
 WORKDIR /app
 
-# Copy package manifests
 COPY package*.json ./
-
-# Install all dependencies
 RUN npm ci
 
-# Copy source code
 COPY . .
-
-# Build frontend production bundle (into dist/)
 RUN npm run build
 
-# Expose backend & frontend unified port
-EXPOSE 3001
+FROM node:22-bookworm-slim AS runner
 
-# Define volume for persistent SQLite database
-VOLUME ["/app/data"]
+RUN apt-get update && apt-get install -y --no-install-recommends curl \
+  && rm -rf /var/lib/apt/lists/*
 
-# Environment defaults
+WORKDIR /app
+
 ENV NODE_ENV=production
 ENV PORT=3001
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+COPY package*.json ./
+RUN npm ci --omit=dev && npm install --no-save tsx
+
+COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/server ./server
+
+EXPOSE 3001
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl -f http://localhost:3001/api/health || exit 1
 
-# Start unified server
-CMD ["npm", "start"]
+CMD ["npx", "tsx", "server/index.ts"]

@@ -1,5 +1,5 @@
 /**
- * AI trader feature is not enabled for Trading MiniApp.
+ * AI trader feature is not enabled for TeleTrade.
  * The panel is gated off (api.isAiTraderEnabled resolves false), so these stubs
  * exist only to satisfy the import in TradingPage and never render.
  */

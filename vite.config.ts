@@ -42,7 +42,7 @@ export default defineConfig({
         changeOrigin: true,
       },
       "/ws": {
-        target: "ws://localhost:3000",
+        target: "ws://localhost:3001",
         ws: true,
       },
     },
