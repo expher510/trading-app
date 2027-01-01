@@ -1,6 +1,6 @@
 import { pool, withTransaction } from "../db/pool.js";
 import { withUserLock } from "./lock.js";
-import { priceFeed, type SymbolSpec } from "./priceFeed.js";
+import { isTickFresh, MAX_TICK_AGE_MS, priceFeed, type SymbolSpec } from "./priceFeed.js";
 import { broadcastToUser } from "../ws/hub.js";
 
 export const MIN_HOLD_SECONDS = 30;
@@ -331,9 +331,14 @@ export async function openOrder(userId: string, input: OpenOrderInput) {
 
   return withUserLock(userId, async () => {
     const liveTick = priceFeed.getTick(symbol);
-    if (!liveTick || liveTick.bid <= 0 || liveTick.ask <= 0) {
-      throw new TradingError("لا تتوفر أسعار حية حالياً لهذا الرمز. يرجى المحاولة بعد ثوانٍ.", 503, "NO_LIVE_PRICE");
+    if (!isTickFresh(liveTick, MAX_TICK_AGE_MS)) {
+      throw new TradingError(
+        "توقفت تغذية الأسعار الحية مؤقتاً. تم تعليق التنفيذ لحماية الحساب.",
+        503,
+        "STALE_PRICE",
+      );
     }
+    const tick = liveTick!;
 
     const result = await withTransaction(async (client) => {
       const accountQuery = input.accountId
@@ -374,7 +379,7 @@ export async function openOrder(userId: string, input: OpenOrderInput) {
 
       if (orderType === "MARKET") {
         // Server-authoritative fill: Buy at Ask, Sell at Bid
-        const entryPrice = side === "BUY" ? liveTick.ask : liveTick.bid;
+        const entryPrice = side === "BUY" ? tick.ask : tick.bid;
         validateSlTp(side, entryPrice, input.stopLoss ?? null, input.takeProfit ?? null);
 
         const margin = calculateMargin(entryPrice, quantity, spec.contractSize, leverage);
@@ -548,7 +553,14 @@ export async function closePosition(
 
       const tick = priceFeed.getTick(pos.symbol);
       const entryPrice = Number(pos.entry_price);
-      const exitPrice = tick
+      if (closeReason === "MANUAL" && !isTickFresh(tick, MAX_TICK_AGE_MS)) {
+        throw new TradingError(
+          "توقفت تغذية الأسعار الحية مؤقتاً. تم تعليق إغلاق الصفقة لحين عودة الاتصال.",
+          503,
+          "STALE_PRICE",
+        );
+      }
+      const exitPrice = tick && isTickFresh(tick, MAX_TICK_AGE_MS)
         ? pos.side === "BUY"
           ? tick.bid
           : tick.ask

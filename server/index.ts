@@ -75,7 +75,7 @@ async function bootstrap() {
     }
   }
 
-  priceFeed.start(1000);
+  priceFeed.start();
   initWebSocketHub(server);
   startRiskEngine();
 

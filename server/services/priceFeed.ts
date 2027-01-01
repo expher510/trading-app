@@ -1,11 +1,25 @@
 import { EventEmitter } from "node:events";
 
+export const MAX_TICK_AGE_MS = 15_000;
+
 export interface MarketTick {
   symbol: string;
   bid: number;
   ask: number;
   timestamp: number;
   source?: string;
+}
+
+export function isTickFresh(
+  tick: MarketTick | undefined,
+  maxAgeMs = MAX_TICK_AGE_MS,
+  now = Date.now(),
+): boolean {
+  if (!tick) return false;
+  if (!Number.isFinite(tick.bid) || tick.bid <= 0) return false;
+  if (!Number.isFinite(tick.ask) || tick.ask <= 0) return false;
+  if (!Number.isFinite(tick.timestamp) || tick.timestamp <= 0) return false;
+  return now - tick.timestamp <= maxAgeMs;
 }
 
 export interface SymbolSpec {
@@ -26,7 +40,7 @@ export interface SymbolSpec {
   isActive: boolean;
 }
 
-// Crypto & Spot mappings via Binance bookTicker / klines (fallback for XAUUSD & EURUSD too)
+// Crypto & Spot mappings via Binance bookTicker / klines (fallback only when MT5_STRICT_MODE != true)
 export const CRYPTO_MAP: Record<string, string> = {
   BTCUSD: "BTCUSDT",
   ETHUSD: "ETHUSDT",
@@ -338,9 +352,24 @@ class PriceFeedService extends EventEmitter {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private isPolling = false;
   private lastSuccessAt = 0;
+  private lastMt5TickAt = 0;
+  private mt5Connected = false;
 
   private getMt5BridgeUrl(): string {
     return (process.env.MT5_BRIDGE_URL || "").trim().replace(/\/$/, "");
+  }
+
+  private getMt5BridgeHeaders(): Record<string, string> {
+    const token = (process.env.MT5_BRIDGE_TOKEN || "").trim();
+    return token ? { "X-Bridge-Token": token } : {};
+  }
+
+  private isStrictMode(): boolean {
+    return String(process.env.MT5_STRICT_MODE || "").toLowerCase() === "true";
+  }
+
+  private isStrictCrypto(): boolean {
+    return String(process.env.MT5_STRICT_CRYPTO || "").toLowerCase() === "true";
   }
 
   getSymbols(): SymbolSpec[] {
@@ -364,10 +393,25 @@ class PriceFeedService extends EventEmitter {
   }
 
   getHealth() {
+    const mt5Configured = Boolean(this.getMt5BridgeUrl());
+    const strictMode = this.isStrictMode();
+    const mt5Fresh = this.mt5Connected && this.lastMt5TickAt > 0 && Date.now() - this.lastMt5TickAt <= MAX_TICK_AGE_MS;
+    const status = strictMode && mt5Configured
+      ? mt5Fresh
+        ? "ok"
+        : "degraded"
+      : this.latestTicks.size > 0
+        ? "ok"
+        : "warming";
+
     return {
-      status: this.latestTicks.size > 0 ? "ok" : "warming",
+      status,
       symbolCount: this.latestTicks.size,
-      mt5Configured: Boolean(this.getMt5BridgeUrl()),
+      mt5Configured,
+      mt5Connected: mt5Fresh,
+      strictMode,
+      primarySource: mt5Fresh ? "MT5 Live" : "Market Fallback",
+      lastMt5UpdateAt: this.lastMt5TickAt > 0 ? new Date(this.lastMt5TickAt).toISOString() : null,
       lastUpdateAt: this.lastSuccessAt > 0 ? new Date(this.lastSuccessAt).toISOString() : null,
       ageMs: this.lastSuccessAt > 0 ? Date.now() - this.lastSuccessAt : null,
     };
@@ -392,129 +436,159 @@ class PriceFeedService extends EventEmitter {
     const now = Date.now();
     const updated: Record<string, MarketTick> = {};
     const mt5Provided = new Set<string>();
+    const strictMode = this.isStrictMode();
+    const strictCrypto = this.isStrictCrypto();
 
     try {
       const mt5Url = this.getMt5BridgeUrl();
       if (mt5Url) {
         try {
           const mt5Res = await fetch(`${mt5Url}/ticks`, {
+            headers: this.getMt5BridgeHeaders(),
             signal: AbortSignal.timeout(2500),
           });
           if (mt5Res.ok) {
             const mt5Ticks = (await mt5Res.json()) as Record<string, any>;
+            let gotAny = false;
             for (const [sym, t] of Object.entries(mt5Ticks)) {
               const bid = Number(t?.bid);
               const ask = Number(t?.ask);
               if (Number.isFinite(bid) && bid > 0 && Number.isFinite(ask) && ask > 0) {
                 const upper = sym.toUpperCase();
+                // Stamp arrival time as server receipt time so local freshness reflects live bridge updates
                 const tick: MarketTick = {
                   symbol: upper,
                   bid,
                   ask,
-                  timestamp: t?.time ? Number(t.time) * 1000 : now,
+                  timestamp: now,
                   source: "MT5 Live",
                 };
                 this.latestTicks.set(upper, tick);
                 updated[upper] = tick;
                 mt5Provided.add(upper);
+                gotAny = true;
               }
             }
+            this.mt5Connected = gotAny;
+            if (gotAny) this.lastMt5TickAt = now;
+          } else {
+            this.mt5Connected = false;
           }
         } catch (err: any) {
+          this.mt5Connected = false;
           console.warn("[PriceFeed] MT5 tick fetch failed:", err?.message || err);
         }
+      } else {
+        this.mt5Connected = false;
       }
 
-      // Parallel fallback/live fetch: Binance (Crypto + XAUUSD/EURUSD spot fallback) & TradingView Forex scanner
-      await Promise.allSettled([
-        (async () => {
-          try {
-            const binanceRes = await fetch("https://api.binance.com/api/v3/ticker/bookTicker", {
-              signal: AbortSignal.timeout(3500),
-            });
-            if (!binanceRes.ok) return;
-            const bookTicks = (await binanceRes.json()) as Array<any>;
-            const lookup = new Map<string, any>();
-            for (const item of bookTicks) lookup.set(item.symbol, item);
+      // In MT5_STRICT_MODE, Forex & Metals come EXCLUSIVELY from MT5 (never substituted).
+      const allowExternalFallback = !strictMode || !mt5Url;
+      const allowCryptoBinance = !strictCrypto || allowExternalFallback;
 
-            for (const [sym, bPair] of Object.entries(CRYPTO_MAP)) {
-              if (mt5Provided.has(sym)) continue;
-              const item = lookup.get(bPair);
-              if (!item) continue;
-              const bid = parseFloat(item.bidPrice);
-              const ask = parseFloat(item.askPrice);
-              if (Number.isFinite(bid) && bid > 0 && Number.isFinite(ask) && ask > 0) {
-                const tick: MarketTick = {
-                  symbol: sym,
-                  bid,
-                  ask,
-                  timestamp: now,
-                  source: "Binance Live",
-                };
-                this.latestTicks.set(sym, tick);
-                updated[sym] = tick;
-              }
-            }
-          } catch (err: any) {
-            console.warn("[PriceFeed] Binance tick fetch failed:", err?.message || err);
-          }
-        })(),
-        (async () => {
-          const needed = Object.keys(TV_FOREX_TICKERS).filter(
-            (ticker) => !mt5Provided.has(TV_FOREX_TICKERS[ticker]!),
-          );
-          if (needed.length === 0) return;
+      const jobs: Promise<void>[] = [];
 
-          try {
-            const tvRes = await fetch("https://scanner.tradingview.com/forex/scan", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                symbols: { tickers: needed },
-                columns: ["bid", "ask", "close"],
-              }),
-              signal: AbortSignal.timeout(3500),
-            });
-            if (!tvRes.ok) return;
-            const tvData = (await tvRes.json()) as { data?: Array<{ s: string; d: number[] }> };
-            for (const row of tvData.data || []) {
-              const sym = TV_FOREX_TICKERS[row.s];
-              if (!sym || mt5Provided.has(sym)) continue;
-              // Do not override fresh Binance EURUSD unless TradingView provides valid bid/ask
-              const rawBid = Number(row.d?.[0]);
-              const rawAsk = Number(row.d?.[1]);
-              const rawClose = Number(row.d?.[2]);
-              const spread = this.defaultSpread(sym);
-              const bid =
-                Number.isFinite(rawBid) && rawBid > 0
-                  ? rawBid
-                  : Number.isFinite(rawClose) && rawClose > 0
-                    ? rawClose - spread / 2
-                    : 0;
-              const ask =
-                Number.isFinite(rawAsk) && rawAsk > 0
-                  ? rawAsk
-                  : bid > 0
-                    ? bid + spread
-                    : 0;
-              if (bid > 0 && ask > 0) {
-                const digits = sym.includes("JPY") ? 3 : 5;
-                const tick: MarketTick = {
-                  symbol: sym,
-                  bid: Number(bid.toFixed(digits)),
-                  ask: Number(ask.toFixed(digits)),
-                  timestamp: now,
-                  source: "TradingView Live",
-                };
-                this.latestTicks.set(sym, tick);
-                updated[sym] = tick;
+      if (allowCryptoBinance) {
+        jobs.push(
+          (async () => {
+            try {
+              const binanceRes = await fetch("https://api.binance.com/api/v3/ticker/bookTicker", {
+                signal: AbortSignal.timeout(3500),
+              });
+              if (!binanceRes.ok) return;
+              const bookTicks = (await binanceRes.json()) as Array<any>;
+              const lookup = new Map<string, any>();
+              for (const item of bookTicks) lookup.set(item.symbol, item);
+
+              for (const [sym, bPair] of Object.entries(CRYPTO_MAP)) {
+                if (mt5Provided.has(sym)) continue;
+                // In strict mode, skip PAXGUSDT / EURUSDT proxies for XAUUSD / EURUSD
+                if (!allowExternalFallback && !BINANCE_PRIMARY_SYMBOLS.has(sym)) continue;
+                const item = lookup.get(bPair);
+                if (!item) continue;
+                const bid = parseFloat(item.bidPrice);
+                const ask = parseFloat(item.askPrice);
+                if (Number.isFinite(bid) && bid > 0 && Number.isFinite(ask) && ask > 0) {
+                  const tick: MarketTick = {
+                    symbol: sym,
+                    bid,
+                    ask,
+                    timestamp: now,
+                    source: "Binance Live",
+                  };
+                  this.latestTicks.set(sym, tick);
+                  updated[sym] = tick;
+                }
               }
+            } catch (err: any) {
+              console.warn("[PriceFeed] Binance tick fetch failed:", err?.message || err);
             }
-          } catch (err: any) {
-            console.warn("[PriceFeed] TradingView forex scanner failed:", err?.message || err);
-          }
-        })(),
-      ]);
+          })(),
+        );
+      }
+
+      if (allowExternalFallback) {
+        jobs.push(
+          (async () => {
+            const needed = Object.keys(TV_FOREX_TICKERS).filter(
+              (ticker) => !mt5Provided.has(TV_FOREX_TICKERS[ticker]!),
+            );
+            if (needed.length === 0) return;
+
+            try {
+              const tvRes = await fetch("https://scanner.tradingview.com/forex/scan", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  symbols: { tickers: needed },
+                  columns: ["bid", "ask", "close"],
+                }),
+                signal: AbortSignal.timeout(3500),
+              });
+              if (!tvRes.ok) return;
+              const tvData = (await tvRes.json()) as { data?: Array<{ s: string; d: number[] }> };
+              for (const row of tvData.data || []) {
+                const sym = TV_FOREX_TICKERS[row.s];
+                if (!sym || mt5Provided.has(sym)) continue;
+                const rawBid = Number(row.d?.[0]);
+                const rawAsk = Number(row.d?.[1]);
+                const rawClose = Number(row.d?.[2]);
+                const spread = this.defaultSpread(sym);
+                const bid =
+                  Number.isFinite(rawBid) && rawBid > 0
+                    ? rawBid
+                    : Number.isFinite(rawClose) && rawClose > 0
+                      ? rawClose - spread / 2
+                      : 0;
+                const ask =
+                  Number.isFinite(rawAsk) && rawAsk > 0
+                    ? rawAsk
+                    : bid > 0
+                      ? bid + spread
+                      : 0;
+                if (bid > 0 && ask > 0) {
+                  const digits = sym.includes("JPY") ? 3 : 5;
+                  const tick: MarketTick = {
+                    symbol: sym,
+                    bid: Number(bid.toFixed(digits)),
+                    ask: Number(ask.toFixed(digits)),
+                    timestamp: now,
+                    source: "TradingView Live",
+                  };
+                  this.latestTicks.set(sym, tick);
+                  updated[sym] = tick;
+                }
+              }
+            } catch (err: any) {
+              console.warn("[PriceFeed] TradingView forex scanner failed:", err?.message || err);
+            }
+          })(),
+        );
+      }
+
+      if (jobs.length > 0) {
+        await Promise.allSettled(jobs);
+      }
 
       if (Object.keys(updated).length > 0) {
         this.lastSuccessAt = now;
@@ -617,6 +691,30 @@ class PriceFeedService extends EventEmitter {
     return raw.slice(-limit);
   }
 
+  private async fetchMt5Candles(symbol: string, timeframe: string, limit: number): Promise<CandleBar[]> {
+    const mt5Url = this.getMt5BridgeUrl();
+    if (!mt5Url) return [];
+    const url = `${mt5Url}/candles?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(timeframe)}&count=${limit}`;
+    const res = await fetch(url, {
+      headers: this.getMt5BridgeHeaders(),
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    if (!Array.isArray(data)) return [];
+    return data
+      .filter((c: any) => c && typeof c.open === "number" && c.open > 0 && c.close > 0)
+      .map((c: any) => ({
+        time: c.time,
+        timestamp: c.time * 1000,
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close,
+        volume: c.volume || 0,
+      }));
+  }
+
   async getCandles(symbolRaw: string, timeframe: string, limitRaw: number): Promise<CandleBar[]> {
     const symbol = symbolRaw.toUpperCase();
     const limit = Math.min(Math.max(Number(limitRaw) || 200, 50), 1000);
@@ -627,77 +725,69 @@ class PriceFeedService extends EventEmitter {
       return cached.data;
     }
 
+    const mt5Url = this.getMt5BridgeUrl();
+    const strictMode = this.isStrictMode() && Boolean(mt5Url);
     let candles: CandleBar[] = [];
-    if (BINANCE_PRIMARY_SYMBOLS.has(symbol)) {
-      const binancePair = CRYPTO_MAP[symbol]!;
-      const url = `https://api.binance.com/api/v3/klines?symbol=${binancePair}&interval=${encodeURIComponent(timeframe)}&limit=${limit}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-      if (!res.ok) throw new Error(`Binance returned ${res.status}`);
-      const data = (await res.json()) as any[];
-      candles = data.map((r) => ({
-        time: Math.floor(r[0] / 1000),
-        timestamp: Number(r[0]),
-        open: parseFloat(r[1]),
-        high: parseFloat(r[2]),
-        low: parseFloat(r[3]),
-        close: parseFloat(r[4]),
-        volume: parseFloat(r[5]),
-      }));
-    } else {
-      const mt5Url = this.getMt5BridgeUrl();
-      if (mt5Url) {
-        try {
-          const url = `${mt5Url}/candles?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(timeframe)}&count=${limit}`;
-          const res = await fetch(url, { signal: AbortSignal.timeout(4500) });
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data)) {
-              candles = data
-                .filter((c: any) => c && typeof c.open === "number" && c.open > 0 && c.close > 0)
-                .map((c: any) => ({
-                  time: c.time,
-                  timestamp: c.time * 1000,
-                  open: c.open,
-                  high: c.high,
-                  low: c.low,
-                  close: c.close,
-                  volume: c.volume || 0,
-                }));
-            }
-          }
-        } catch (err: any) {
-          console.warn(`[PriceFeed] MT5 candle fetch failed for ${symbol}:`, err?.message || err);
-        }
-      }
 
-      if (candles.length === 0 && CRYPTO_MAP[symbol]) {
-        try {
-          const binancePair = CRYPTO_MAP[symbol]!;
-          const url = `https://api.binance.com/api/v3/klines?symbol=${binancePair}&interval=${encodeURIComponent(timeframe)}&limit=${limit}`;
-          const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-          if (res.ok) {
-            const data = (await res.json()) as any[];
-            candles = data.map((r) => ({
-              time: Math.floor(r[0] / 1000),
-              timestamp: Number(r[0]),
-              open: parseFloat(r[1]),
-              high: parseFloat(r[2]),
-              low: parseFloat(r[3]),
-              close: parseFloat(r[4]),
-              volume: parseFloat(r[5]),
-            }));
-          }
-        } catch {
-          // fall through to Yahoo
-        }
+    // Always try MT5 first when configured (authoritative source for Forex, Metals, and broker-offered Crypto)
+    if (mt5Url && (!BINANCE_PRIMARY_SYMBOLS.has(symbol) || this.isStrictCrypto())) {
+      try {
+        candles = await this.fetchMt5Candles(symbol, timeframe, limit);
+      } catch (err: any) {
+        console.warn(`[PriceFeed] MT5 candle fetch failed for ${symbol}:`, err?.message || err);
       }
+    }
 
-      if (candles.length === 0 && YAHOO_MAP[symbol]) {
-        try {
-          candles = await this.fetchYahooCandles(symbol, YAHOO_MAP[symbol]!, timeframe, limit);
-        } catch (err: any) {
-          console.warn(`[PriceFeed] Yahoo candle fetch failed for ${symbol}:`, err?.message || err);
+    if (candles.length === 0 && !strictMode && CRYPTO_MAP[symbol]) {
+      try {
+        const binancePair = CRYPTO_MAP[symbol]!;
+        const url = `https://api.binance.com/api/v3/klines?symbol=${binancePair}&interval=${encodeURIComponent(timeframe)}&limit=${limit}`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+        if (res.ok) {
+          const data = (await res.json()) as any[];
+          candles = data.map((r) => ({
+            time: Math.floor(r[0] / 1000),
+            timestamp: Number(r[0]),
+            open: parseFloat(r[1]),
+            high: parseFloat(r[2]),
+            low: parseFloat(r[3]),
+            close: parseFloat(r[4]),
+            volume: parseFloat(r[5]),
+          }));
         }
+      } catch (err: any) {
+        console.warn(`[PriceFeed] Binance candle fetch failed for ${symbol}:`, err?.message || err);
+      }
+    }
+
+    // Even in strict mode, allow Binance klines for pure crypto if MT5_STRICT_CRYPTO is false
+    if (candles.length === 0 && strictMode && !this.isStrictCrypto() && BINANCE_PRIMARY_SYMBOLS.has(symbol)) {
+      try {
+        const binancePair = CRYPTO_MAP[symbol]!;
+        const url = `https://api.binance.com/api/v3/klines?symbol=${binancePair}&interval=${encodeURIComponent(timeframe)}&limit=${limit}`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+        if (res.ok) {
+          const data = (await res.json()) as any[];
+          candles = data.map((r) => ({
+            time: Math.floor(r[0] / 1000),
+            timestamp: Number(r[0]),
+            open: parseFloat(r[1]),
+            high: parseFloat(r[2]),
+            low: parseFloat(r[3]),
+            close: parseFloat(r[4]),
+            volume: parseFloat(r[5]),
+          }));
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    if (candles.length === 0 && !strictMode && YAHOO_MAP[symbol]) {
+      try {
+        candles = await this.fetchYahooCandles(symbol, YAHOO_MAP[symbol]!, timeframe, limit);
+      } catch (err: any) {
+        console.warn(`[PriceFeed] Yahoo candle fetch failed for ${symbol}:`, err?.message || err);
       }
     }
 
@@ -709,13 +799,16 @@ class PriceFeedService extends EventEmitter {
     return cached?.data ?? [];
   }
 
-  start(intervalMs = 1500): void {
+  start(intervalMs?: number): void {
     if (this.pollTimer) return;
+    const ms = intervalMs ?? (this.getMt5BridgeUrl() ? 500 : 1500);
     this.pollOnce().catch(() => {});
     this.pollTimer = setInterval(() => {
       this.pollOnce().catch(() => {});
-    }, intervalMs);
-    console.log(`[PriceFeed] Live feed polling started (${intervalMs}ms interval)`);
+    }, ms);
+    console.log(
+      `[PriceFeed] Live feed polling started (${ms}ms, mt5=${this.getMt5BridgeUrl() ? "configured" : "off"}, strict=${this.isStrictMode()})`,
+    );
   }
 
   stop(): void {

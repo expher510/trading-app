@@ -1,9 +1,17 @@
+import { useQuery } from "@tanstack/react-query";
 import { Lock, ShieldCheck, Trophy, Unlock, User, Wallet, Zap } from "lucide-react";
 import { useAuthStore } from "../services/auth.ts";
 import { useTradingStore } from "../services/store.tsx";
 import { formatCurrency, cn } from "../lib/utils.ts";
 import { hapticImpact } from "../lib/telegram.ts";
 import type { Account } from "../services/schemas.ts";
+
+interface FeedHealthResponse {
+  status?: string;
+  mt5Connected?: boolean;
+  strictMode?: boolean;
+  primarySource?: string;
+}
 
 export interface TeleTradeHeaderProps {
   account: Account | undefined;
@@ -15,6 +23,18 @@ export function TeleTradeHeader({ account, onOpenTiers, onOpenPayout }: TeleTrad
   const { user, setIsAuthModalOpen, setIsProfileModalOpen } = useAuthStore();
   const accounts = useTradingStore((s) => s.accounts);
   const activeAccount = account ?? accounts[0];
+
+  const { data: feedHealth } = useQuery<FeedHealthResponse>({
+    queryKey: ["feed-health"],
+    queryFn: async () => {
+      const res = await fetch("/api/market-data/health");
+      if (!res.ok) return {};
+      return (await res.json()) as FeedHealthResponse;
+    },
+    refetchInterval: 15_000,
+    staleTime: 10_000,
+  });
+  const isMt5Live = Boolean(feedHealth?.mt5Connected);
 
   const startingBalance = activeAccount?.startingBalance ?? activeAccount?.template?.startingBalance ?? 0;
   const equity = activeAccount?.equity ?? 0;
@@ -55,7 +75,26 @@ export function TeleTradeHeader({ account, onOpenTiers, onOpenPayout }: TeleTrad
             </svg>
           </div>
           <div className="leading-tight hidden sm:block">
-            <div className="text-sm font-extrabold tracking-tight text-white">TeleTrade</div>
+            <div className="text-sm font-extrabold tracking-tight text-white flex items-center gap-1.5">
+              <span>TeleTrade</span>
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold border",
+                  isMt5Live
+                    ? "bg-[#31B545]/15 text-[#31B545] border-[#31B545]/30"
+                    : "bg-[#2AABEE]/15 text-[#2AABEE] border-[#2AABEE]/30",
+                )}
+                title={isMt5Live ? "متصل مباشرة بمحرك أسعار MetaTrader 5" : "بث أسعار حي"}
+              >
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full animate-pulse",
+                    isMt5Live ? "bg-[#31B545]" : "bg-[#2AABEE]",
+                  )}
+                />
+                {isMt5Live ? "MT5 مباشر" : "بث حي"}
+              </span>
+            </div>
             <div className="text-[10px] text-[#7F91A4]">تحديات التداول</div>
           </div>
         </div>
