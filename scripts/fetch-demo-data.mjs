@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Seed real historical OHLC for the Trading MiniApp feed.
+ * Seed real historical OHLC for the TeleTrade fallback feed.
  *
  * - Crypto (BTC, ETH, SOL, BNB, XRP, ADA) is fetched directly from Binance.
  * - Forex & Gold (EURUSD, GBPUSD, USDJPY, XAUUSD) is fetched from Yahoo Finance.

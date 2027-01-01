@@ -86,7 +86,7 @@ export function ReplayScrubber({ accountId }: { accountId: string }) {
         {/* Trade event markers */}
         {startMs != null &&
           rangeMs > 0 &&
-          tradeEvents.map((ev) => {
+          tradeEvents.map((ev: any) => {
             const evMs = new Date(ev.timestamp).getTime();
             const pct = ((evMs - startMs) / rangeMs) * 100;
             if (pct < 0 || pct > 100) return null;

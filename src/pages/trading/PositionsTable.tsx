@@ -34,7 +34,7 @@ export function PositionsTable({
   if (positions.length === 0) {
     return (
       <div className="flex items-center justify-center h-full text-muted-foreground text-xs">
-        No open positions
+        لا توجد صفقات مفتوحة
       </div>
     );
   }
@@ -51,15 +51,15 @@ export function PositionsTable({
     <table className="w-full text-[11px]">
       <thead className="sticky top-0 bg-card z-10">
         <tr>
-          <th>Symbol</th>
-          <th>Side</th>
-          <th>Qty</th>
-          <th>Entry</th>
-          <th>Current</th>
-          <th>P&L</th>
+          <th>الرمز</th>
+          <th>الاتجاه</th>
+          <th>اللوت</th>
+          <th>الدخول</th>
+          <th>الحالي</th>
+          <th>الربح/الخسارة</th>
           <th>SL</th>
           <th>TP</th>
-          <th>Time</th>
+          <th>الوقت</th>
           <th></th>
         </tr>
       </thead>
@@ -79,7 +79,9 @@ export function PositionsTable({
             tabIndex={onSelectSymbol ? 0 : undefined}
           >
             <td className="font-semibold">{p.symbolName}</td>
-            <td className={p.side === "LONG" ? "text-buy" : "text-sell"}>{p.side}</td>
+            <td className={p.side === "LONG" ? "text-[#31B545] font-bold" : "text-[#E53935] font-bold"}>
+              {p.side === "LONG" ? "شراء" : "بيع"}
+            </td>
             <td className="font-mono">{p.quantity}</td>
             <td className="font-mono">{formatNumber(p.entryPrice, 5)}</td>
             <td className="font-mono">{p.currentPrice ? formatNumber(p.currentPrice, 5) : "--"}</td>
@@ -167,9 +169,9 @@ export function PositionsTable({
                       e.stopPropagation();
                       onClose(p.id);
                     }}
-                    className="px-1.5 py-0.5 text-[10px] rounded bg-destructive/20 text-destructive hover:bg-destructive/30"
+                    className="px-2 py-0.5 text-[10px] font-bold rounded-lg bg-[#E53935]/20 text-[#E53935] hover:bg-[#E53935]/30"
                   >
-                    Close
+                    إغلاق
                   </button>
                 </div>
               )}

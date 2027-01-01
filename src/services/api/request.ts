@@ -1,4 +1,4 @@
-/** Thin HTTP client for the PropSim API */
+/** Thin HTTP client for the TeleTrade API */
 import { toast as globalToast } from "../toast.ts";
 
 /** API base URL — uses VITE_API_URL env var (for direct gateway access) or /api (nginx proxy) */

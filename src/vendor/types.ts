@@ -1,7 +1,7 @@
 /**
  * Locally vendored type definitions.
  *
- * Trading MiniApp is standalone, so the type definitions used by
+ * TeleTrade standalone type definitions.
  * the terminal are inlined here.
  */
 

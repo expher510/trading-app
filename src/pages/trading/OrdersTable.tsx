@@ -28,7 +28,7 @@ export function OrdersTable({
   if (orders.length === 0) {
     return (
       <div className="flex items-center justify-center h-full text-muted-foreground text-xs">
-        No pending orders
+        لا توجد أوامر معلقة
       </div>
     );
   }
@@ -37,15 +37,15 @@ export function OrdersTable({
     <table className="w-full text-[11px]">
       <thead className="sticky top-0 bg-card z-10">
         <tr>
-          <th>Symbol</th>
-          <th>Side</th>
-          <th>Type</th>
-          <th>Qty</th>
-          <th>Price</th>
+          <th>الرمز</th>
+          <th>الاتجاه</th>
+          <th>النوع</th>
+          <th>اللوت</th>
+          <th>السعر</th>
           <th>SL</th>
           <th>TP</th>
-          <th>Status</th>
-          <th>Time</th>
+          <th>الحالة</th>
+          <th>الوقت</th>
           <th></th>
         </tr>
       </thead>
@@ -103,9 +103,9 @@ export function OrdersTable({
                     e.stopPropagation();
                     onCancel(o.id);
                   }}
-                  className="px-1.5 py-0.5 text-[10px] rounded bg-warning/20 text-warning hover:bg-warning/30"
+                  className="px-2 py-0.5 text-[10px] font-bold rounded-lg bg-amber-500/20 text-amber-400 hover:bg-amber-500/30"
                 >
-                  Cancel
+                  إلغاء
                 </button>
               </div>
             </td>

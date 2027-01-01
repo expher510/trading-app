@@ -16,14 +16,14 @@ if (apiKey) {
 export { posthog };
 
 /**
- * Capture a PropSim platform-level event (not a firm tenant event).
- * Always injects { event_group: "platform", platform: "propsim" } so these
+ * Capture a TeleTrade platform-level event.
+ * Always injects { event_group: "platform", platform: "teletrade" }.
  * events are trivially separable from firm funnel events in PostHog dashboards.
  */
 export function capturePlatform(event: string, properties?: Record<string, unknown>): void {
   posthog.capture(event, {
     event_group: "platform",
-    platform: "propsim",
+    platform: "teletrade",
     ...properties,
   });
 }

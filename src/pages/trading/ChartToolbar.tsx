@@ -148,7 +148,7 @@ export function ChartToolbar({
   const { user, setIsAuthModalOpen, setIsProfileModalOpen } = useAppAuth();
   const accounts = useTradingStore((s) => s.accounts);
   const currentAccount = accounts[0];
-  const liveBalance = currentAccount?.balance ?? user?.balance ?? 0;
+  const liveBalance = currentAccount?.balance ?? 0;
   const liveEquity = currentAccount?.equity ?? liveBalance;
   const [showSymbolSearch, setShowSymbolSearch] = useState(false);
   const [symbolFilter, setSymbolFilter] = useState("");
@@ -276,30 +276,30 @@ export function ChartToolbar({
         )}
       </div>
 
-      {/* Live Price — bid / ask badges like TradingView */}
+      {/* Live Price — bid / ask badges */}
       {tick && (
-        <div className="flex items-center gap-1 md:gap-1.5 px-1.5 md:px-2 border-l border-r border-border shrink-0">
-          <span className="inline-flex items-center gap-1 px-1 md:px-1.5 py-0.5 rounded bg-[#0ecb81]/15 text-[#0ecb81] font-mono font-bold text-[12px] md:text-[13px] tabular-nums tracking-tight">
+        <div className="flex items-center gap-1 md:gap-1.5 px-1.5 md:px-2 border-l border-r border-[#232E3C] shrink-0 ltr-nums">
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#31B545]/15 text-[#31B545] font-mono font-bold text-[12px] md:text-[13px] tabular-nums tracking-tight">
             {formatNumber(
               tick.bid,
               symbolInfo?.tickSize ? String(symbolInfo.tickSize).split(".")[1]?.length || 2 : 5,
             )}
           </span>
-          <span className="text-muted-foreground text-[10px] font-medium">/</span>
-          <span className="inline-flex items-center gap-1 px-1 md:px-1.5 py-0.5 rounded bg-[#f6465d]/15 text-[#f6465d] font-mono font-bold text-[12px] md:text-[13px] tabular-nums tracking-tight">
+          <span className="text-[#7F91A4] text-[10px] font-medium">/</span>
+          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#E53935]/15 text-[#E53935] font-mono font-bold text-[12px] md:text-[13px] tabular-nums tracking-tight">
             {formatNumber(
               tick.ask,
               symbolInfo?.tickSize ? String(symbolInfo.tickSize).split(".")[1]?.length || 2 : 5,
             )}
           </span>
-          <span className="text-muted-foreground text-[10px] font-medium ml-0.5 hidden md:inline">
+          <span className="text-[#7F91A4] text-[10px] font-medium ml-0.5 hidden md:inline">
             Sprd: {spread}
           </span>
         </div>
       )}
 
-      {/* Timeframe Selector — locked to 1m while a replay session is active */}
-      <div className="flex items-center gap-0.5 ml-1 shrink-0">
+      {/* Timeframe Selector — pill segmented control */}
+      <div className="flex items-center gap-0.5 ml-1 p-0.5 rounded-full bg-[#0E1621] border border-[#232E3C] shrink-0 ltr-nums">
         {TIMEFRAMES.map((tf) => (
           <button
             key={tf}
@@ -307,10 +307,10 @@ export function ChartToolbar({
             disabled={isReplaying}
             title={isReplaying ? "Timeframe is fixed to 1m during replay" : undefined}
             className={cn(
-              "px-2 py-1 rounded-md text-xs font-medium transition-all",
+              "px-2.5 py-0.5 rounded-full text-[11px] font-bold transition-all",
               tf === timeframe
-                ? "bg-primary text-primary-foreground shadow-sm"
-                : "hover:bg-secondary/80 text-muted-foreground hover:text-foreground",
+                ? "bg-[#2AABEE] text-white shadow-sm"
+                : "text-[#7F91A4] hover:text-white",
               isReplaying && "opacity-40 cursor-default",
             )}
           >

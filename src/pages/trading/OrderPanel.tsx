@@ -9,13 +9,12 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { useAuthStore } from "../../services/store.tsx";
 import { usePlaceOrder } from "../../services/queries.ts";
 import { readTraderPrefs } from "../../hooks/useTraderPreferences.ts";
-import { Button } from "../../components/ui/button.tsx";
 import { DisconnectedTradingBanner } from "../../components/ConnectionIndicator.tsx";
 import type { PlaceOrderInput } from "../../services/schemas.ts";
 import { toast } from "../../services/toast.ts";
+import { hapticImpact, hapticNotification } from "../../lib/telegram.ts";
 import { formatCurrency, formatNumber, cn } from "../../lib/utils.ts";
 
 type ConfirmableOrder = PlaceOrderInput & { _submit: () => Promise<unknown> };
@@ -30,6 +29,7 @@ export interface OrderPanelProps {
     contractSize?: number;
     marginPercent?: number;
     commission?: number;
+    maxLeverage?: number;
     [k: string]: unknown;
   };
   tick?: { bid: number; ask: number; timestamp: number };
@@ -43,6 +43,12 @@ export interface OrderPanelProps {
   onToggleMute?: () => void;
   onOrderSuccess?: () => void;
 }
+
+const ORDER_TYPES: Array<{ key: "MARKET" | "LIMIT" | "STOP"; label: string }> = [
+  { key: "MARKET", label: "سوق" },
+  { key: "LIMIT", label: "حد" },
+  { key: "STOP", label: "إيقاف" },
+];
 
 export function OrderPanel({
   symbol,
@@ -58,7 +64,6 @@ export function OrderPanel({
   onToggleMute,
   onOrderSuccess,
 }: OrderPanelProps) {
-  const isDemo = useAuthStore((s) => s.isDemo);
   const [side, setSide] = useState<"BUY" | "SELL">("BUY");
   const [orderType, setOrderType] = useState<"MARKET" | "LIMIT" | "STOP">("MARKET");
   const [quantity, setQuantity] = useState(() => {
@@ -68,7 +73,7 @@ export function OrderPanel({
       const n = parseFloat(raw);
       if (Number.isFinite(n) && n > 0) return String(Math.round(n * 100) / 100);
     }
-    return "0.1";
+    return "0.10";
   });
   const [price, setPrice] = useState("");
   const [stopPrice, setStopPrice] = useState("");
@@ -78,41 +83,43 @@ export function OrderPanel({
   const placeOrder = usePlaceOrder();
 
   const handleSubmit = () => {
+    hapticImpact("medium");
+
     if (!isFeedConnected) {
-      toast.warning("No Data Feed", "Cannot place orders while disconnected from the data feed");
+      hapticNotification("error");
+      toast.warning("انقطع الاتصال", "لا يمكن تنفيذ الأوامر أثناء انقطاع تغذية الأسعار.");
       return;
     }
     if (!accountId) {
-      toast.warning("No Account", "Please select a trading account first");
+      hapticNotification("error");
+      toast.warning("لا يوجد حساب تحدي نشط", "اختر إحدى باقات التحدي للبدء في التداول.");
       return;
     }
     const qty = parseFloat(quantity);
-    if (isNaN(qty) || qty <= 0) {
-      toast.warning("Invalid Quantity", "Quantity must be a positive number");
-      return;
-    }
-    if (qty > 1000) {
-      toast.warning("Invalid Quantity", "Maximum quantity is 1000 lots");
+    if (isNaN(qty) || qty <= 0 || qty > 1000) {
+      hapticNotification("error");
+      toast.warning("حجم غير صالح", "يجب أن يكون حجم اللوت بين 0.01 و 1000.");
       return;
     }
     if (orderType === "LIMIT" && (!price || isNaN(parseFloat(price)) || parseFloat(price) <= 0)) {
-      toast.warning("Missing Price", "Limit orders require a valid price");
+      hapticNotification("error");
+      toast.warning("سعر مفقود", "أوامر الحد تتطلب تحديد سعر تنفيذ.");
       return;
     }
     if (
       orderType === "STOP" &&
       (!stopPrice || isNaN(parseFloat(stopPrice)) || parseFloat(stopPrice) <= 0)
     ) {
-      toast.warning("Missing Stop Price", "Stop orders require a valid stop price");
+      hapticNotification("error");
+      toast.warning("سعر إيقاف مفقود", "أوامر الإيقاف تتطلب تحديد سعر تفعيل.");
       return;
     }
-    const effectiveType = orderType;
 
     const input: PlaceOrderInput = {
       accountId,
       symbol,
       side,
-      type: effectiveType as PlaceOrderInput["type"],
+      type: orderType,
       quantity: qty,
     };
 
@@ -124,29 +131,18 @@ export function OrderPanel({
     const doSubmit = () =>
       placeOrder.mutateAsync(input, {
         onSuccess: () => {
-          toast.success("Order Sent", `${side} ${qty} ${symbol} (${effectiveType})`);
+          hapticNotification("success");
+          toast.success(
+            "تم تنفيذ الأمر",
+            `${side === "BUY" ? "شراء" : "بيع"} ${qty} ${symbol}`,
+          );
           onOrderSuccess?.();
         },
         onError: (err: unknown) => {
-          const e = err as {
-            error?: { code?: string; message?: string };
-            message?: string;
-            code?: string;
-          };
-          const code = e?.error?.code ?? e?.code;
-          const msg = e?.error?.message || e?.message || "Failed to place order";
-          if (code === "ACCOUNT_PASSED") {
-            toast.success("Account Passed!", msg);
-          } else if (code === "ACCOUNT_FAILED") {
-            toast.error("Account Failed", msg);
-          } else if (code === "REQUEST_TIMEOUT") {
-            toast.error(
-              "Order Timed Out",
-              "The server didn't respond in time. Check your connection and try again.",
-            );
-          } else {
-            toast.error("Order Failed", msg);
-          }
+          hapticNotification("error");
+          const e = err as { error?: { code?: string; message?: string }; message?: string };
+          const msg = e?.error?.message || e?.message || "تعذر تنفيذ الأمر.";
+          toast.error("فشل الأمر", msg);
         },
       });
 
@@ -156,18 +152,7 @@ export function OrderPanel({
     }
 
     if (onConfirmOrder) {
-      onConfirmOrder({
-        accountId,
-        symbol,
-        side,
-        type: effectiveType,
-        quantity: qty,
-        price: input.price,
-        stopPrice: input.stopPrice,
-        takeProfit: input.takeProfit,
-        stopLoss: input.stopLoss,
-        _submit: doSubmit,
-      });
+      onConfirmOrder({ ...input, _submit: doSubmit });
       return;
     }
 
@@ -175,126 +160,162 @@ export function OrderPanel({
   };
 
   const quickQty = [0.01, 0.05, 0.1, 0.5, 1.0];
+  const digits = symbol.includes("JPY") ? 3 : symbol.startsWith("XAU") || symbol.startsWith("BTC") || symbol.startsWith("ETH") ? 2 : 5;
+  const qtyVal = parseFloat(quantity) || 0;
+  const contractSize = symbolInfo?.contractSize || 100000;
+  const leverage = symbolInfo?.maxLeverage || 100;
+  const currentExecPrice = tick ? (side === "BUY" ? tick.ask : tick.bid) : 0;
+  const requiredMargin = currentExecPrice > 0 ? (qtyVal * contractSize * currentExecPrice) / leverage : 0;
+  const estCommission = (symbolInfo?.commission ?? 0) * qtyVal;
 
   return (
-    <div className="flex flex-col h-full" data-testid="order-form">
-      <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-secondary">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          New Order
-        </h3>
-        <div className="flex items-center gap-2">
+    <div className="flex flex-col h-full bg-[#17212B]" data-testid="order-form">
+      {/* Header */}
+      <div className="flex items-center justify-between px-3.5 py-2.5 border-b border-[#232E3C]">
+        <div>
+          <h3 className="text-xs font-extrabold text-white">أمر جديد</h3>
+          <span className="text-[11px] font-mono text-[#2AABEE] ltr-nums">{symbol}</span>
+        </div>
+        <div className="flex items-center gap-1.5">
           <button
             onClick={onToggleMute}
             className={cn(
-              "flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-medium border transition-colors",
+              "p-1.5 rounded-xl border transition-colors",
               !soundMuted
-                ? "bg-accent/15 text-accent border-accent/30"
-                : "text-muted-foreground border-border hover:bg-secondary",
+                ? "bg-[#2AABEE]/15 text-[#2AABEE] border-[#2AABEE]/30"
+                : "text-[#7F91A4] border-[#232E3C] hover:text-white",
             )}
-            title={soundMuted ? "Unmute trade sounds" : "Mute trade sounds"}
+            title={soundMuted ? "تشغيل الصوت" : "كتم الصوت"}
           >
-            {soundMuted ? <VolumeX className="h-2.5 w-2.5" /> : <Volume2 className="h-2.5 w-2.5" />}
+            {soundMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
           </button>
           <button
             onClick={onToggleOneClick}
             className={cn(
-              "flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-medium border transition-colors",
+              "flex items-center gap-1 px-2 py-1 rounded-xl text-[10px] font-bold border transition-colors",
               oneClick
-                ? "bg-buy/15 text-buy border-buy/30"
-                : "text-muted-foreground border-border hover:bg-secondary",
+                ? "bg-[#31B545]/15 text-[#31B545] border-[#31B545]/30"
+                : "text-[#7F91A4] border-[#232E3C] hover:text-white",
             )}
-            title="One-click trading: skip confirmation for market orders"
+            title="تنفيذ سريع بنقرة واحدة"
           >
-            <Zap className="h-2.5 w-2.5" />
-            1-Click
+            <Zap className="h-3 w-3" />
+            سريع
           </button>
-          <span className="text-xs font-semibold">{symbol}</span>
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3 space-y-3">
-        {/* Side */}
-        <div className="grid grid-cols-2 gap-1">
-          <Button
-            variant={side === "BUY" ? "buy" : "outline"}
-            size="sm"
-            onClick={() => setSide("BUY")}
-            className="text-xs"
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
+        {/* Buy / Sell Segmented Pills */}
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              hapticImpact("light");
+              setSide("BUY");
+            }}
+            className={cn(
+              "flex flex-col items-center justify-center rounded-2xl py-2.5 border transition-all active:scale-95",
+              side === "BUY"
+                ? "bg-[#31B545] border-[#31B545] text-white shadow-md shadow-[#31B545]/25"
+                : "bg-[#0E1621] border-[#232E3C] text-[#31B545] hover:border-[#31B545]/50",
+            )}
           >
-            <TrendingUp className="h-3 w-3 mr-1" />
-            BUY {tick ? formatNumber(tick.ask, 5) : ""}
-          </Button>
-          <Button
-            variant={side === "SELL" ? "sell" : "outline"}
-            size="sm"
-            onClick={() => setSide("SELL")}
-            className="text-xs"
+            <div className="flex items-center gap-1 text-xs font-extrabold">
+              <TrendingUp className="h-3.5 w-3.5" />
+              شراء
+            </div>
+            <span className="text-[11px] font-mono opacity-90 ltr-nums">
+              {tick ? formatNumber(tick.ask, digits) : "--"}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              hapticImpact("light");
+              setSide("SELL");
+            }}
+            className={cn(
+              "flex flex-col items-center justify-center rounded-2xl py-2.5 border transition-all active:scale-95",
+              side === "SELL"
+                ? "bg-[#E53935] border-[#E53935] text-white shadow-md shadow-[#E53935]/25"
+                : "bg-[#0E1621] border-[#232E3C] text-[#E53935] hover:border-[#E53935]/50",
+            )}
           >
-            <TrendingDown className="h-3 w-3 mr-1" />
-            SELL {tick ? formatNumber(tick.bid, 5) : ""}
-          </Button>
+            <div className="flex items-center gap-1 text-xs font-extrabold">
+              <TrendingDown className="h-3.5 w-3.5" />
+              بيع
+            </div>
+            <span className="text-[11px] font-mono opacity-90 ltr-nums">
+              {tick ? formatNumber(tick.bid, digits) : "--"}
+            </span>
+          </button>
         </div>
 
-        {/* Order Type */}
+        {/* Order Type Pill Segmented Control */}
         <div>
-          <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
-            Order Type
+          <label className="text-[11px] font-semibold text-[#7F91A4] mb-1.5 block">
+            نوع الأمر
           </label>
-          <div className="grid grid-cols-3 gap-1 mt-1">
-            {(["MARKET", "LIMIT", "STOP"] as const).map((t) => (
+          <div className="grid grid-cols-3 gap-1 rounded-full bg-[#0E1621] p-1 border border-[#232E3C]">
+            {ORDER_TYPES.map((t) => (
               <button
-                key={t}
-                onClick={() => setOrderType(t)}
+                key={t.key}
+                onClick={() => setOrderType(t.key)}
                 className={cn(
-                  "px-1 py-1 text-[10px] rounded border border-border",
-                  t === orderType
-                    ? "bg-primary text-primary-foreground border-primary"
-                    : "hover:bg-secondary",
+                  "rounded-full py-1.5 text-xs font-bold transition-all",
+                  t.key === orderType
+                    ? "bg-[#2AABEE] text-white shadow-sm"
+                    : "text-[#7F91A4] hover:text-white",
                 )}
               >
-                {t.replace("_", " ")}
+                {t.label}
               </button>
             ))}
           </div>
         </div>
 
-        {/* Quantity */}
+        {/* Volume (Lots) */}
         <div>
-          <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
-            Volume (lots)
+          <label className="text-[11px] font-semibold text-[#7F91A4] mb-1.5 block">
+            الحجم (لوت)
           </label>
-          <div className="flex items-center gap-1 mt-1">
+          <div className="flex items-center gap-1.5">
             <button
               onClick={() =>
-                setQuantity((v) => String(Math.max(0.01, parseFloat(v) - 0.01).toFixed(2)))
+                setQuantity((v) => String(Math.max(0.01, (parseFloat(v) || 0.01) - 0.01).toFixed(2)))
               }
-              className="px-2 py-1 rounded bg-secondary hover:bg-border"
+              className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0E1621] border border-[#232E3C] text-white hover:border-[#2AABEE]"
             >
-              <Minus className="h-3 w-3" />
+              <Minus className="h-3.5 w-3.5" />
             </button>
             <input
               type="number"
               value={quantity}
               onChange={(e) => setQuantity(e.target.value)}
-              className="flex-1 text-center text-sm font-mono"
+              className="flex-1 text-center text-sm font-mono font-bold rounded-xl bg-[#0E1621] border border-[#232E3C] text-white ltr-nums"
               step="0.01"
               min="0.01"
             />
             <button
-              onClick={() => setQuantity((v) => String((parseFloat(v) + 0.01).toFixed(2)))}
-              className="px-2 py-1 rounded bg-secondary hover:bg-border"
+              onClick={() =>
+                setQuantity((v) => String(((parseFloat(v) || 0) + 0.01).toFixed(2)))
+              }
+              className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0E1621] border border-[#232E3C] text-white hover:border-[#2AABEE]"
             >
-              <Plus className="h-3 w-3" />
+              <Plus className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="flex gap-1 mt-1">
+          <div className="flex gap-1 mt-2">
             {quickQty.map((q) => (
               <button
                 key={q}
                 onClick={() => setQuantity(String(q))}
                 className={cn(
-                  "flex-1 text-[10px] py-0.5 rounded border border-border",
-                  parseFloat(quantity) === q ? "bg-secondary" : "hover:bg-secondary/50",
+                  "flex-1 text-[10px] font-mono font-bold py-1 rounded-full border transition-all ltr-nums",
+                  parseFloat(quantity) === q
+                    ? "bg-[#2AABEE]/20 border-[#2AABEE] text-[#2AABEE]"
+                    : "bg-[#0E1621] border-[#232E3C] text-[#7F91A4] hover:text-white",
                 )}
               >
                 {q}
@@ -305,31 +326,32 @@ export function OrderPanel({
 
         {orderType === "LIMIT" && (
           <div>
-            <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
-              Price
+            <label className="text-[11px] font-semibold text-[#7F91A4] mb-1 block">
+              سعر الأمر المحدد (Limit)
             </label>
             <input
               type="number"
               value={price}
               onChange={(e) => setPrice(e.target.value)}
-              placeholder={tick ? formatNumber(side === "BUY" ? tick.ask : tick.bid, 5) : ""}
-              className="w-full mt-1 text-sm font-mono"
-              step="0.00001"
+              placeholder={tick ? formatNumber(currentExecPrice, digits) : ""}
+              className="w-full text-sm font-mono rounded-xl bg-[#0E1621] border border-[#232E3C] text-white ltr-nums"
+              step="any"
             />
           </div>
         )}
 
         {orderType === "STOP" && (
           <div>
-            <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
-              Stop Price
+            <label className="text-[11px] font-semibold text-[#7F91A4] mb-1 block">
+              سعر التفعيل (Stop)
             </label>
             <input
               type="number"
               value={stopPrice}
               onChange={(e) => setStopPrice(e.target.value)}
-              className="w-full mt-1 text-sm font-mono"
-              step="0.00001"
+              placeholder={tick ? formatNumber(currentExecPrice, digits) : ""}
+              className="w-full text-sm font-mono rounded-xl bg-[#0E1621] border border-[#232E3C] text-white ltr-nums"
+              step="any"
             />
           </div>
         )}
@@ -337,162 +359,110 @@ export function OrderPanel({
         {/* TP / SL */}
         <div className="grid grid-cols-2 gap-2">
           <div>
-            <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
-              Take Profit
+            <label className="text-[10px] font-semibold text-[#31B545] mb-1 block">
+              جني الأرباح (TP)
             </label>
             <input
               type="number"
               value={takeProfit}
               onChange={(e) => setTakeProfit(e.target.value)}
-              className="w-full mt-1 text-sm font-mono"
-              step="0.00001"
+              placeholder="اختياري"
+              className="w-full text-xs font-mono rounded-xl bg-[#0E1621] border border-[#232E3C] text-white ltr-nums"
+              step="any"
             />
           </div>
           <div>
-            <label className="text-[10px] text-muted-foreground uppercase tracking-wider">
-              Stop Loss
+            <label className="text-[10px] font-semibold text-[#E53935] mb-1 block">
+              وقف الخسارة (SL)
             </label>
             <input
               type="number"
               value={stopLoss}
               onChange={(e) => setStopLoss(e.target.value)}
-              className="w-full mt-1 text-sm font-mono"
-              step="0.00001"
+              placeholder="اختياري"
+              className="w-full text-xs font-mono rounded-xl bg-[#0E1621] border border-[#232E3C] text-white ltr-nums"
+              step="any"
             />
           </div>
         </div>
 
-        {/* Risk-per-trade display */}
+        {/* Risk Analysis */}
         {(() => {
           const slVal = parseFloat(stopLoss);
           const tpVal = parseFloat(takeProfit);
-          const qtyVal = parseFloat(quantity) || 0;
-          const contractSize = symbolInfo?.contractSize || 100000;
-          const currentPrice = tick ? (side === "BUY" ? tick.ask : tick.bid) : null;
+          if (!currentExecPrice || !slVal || qtyVal <= 0) return null;
 
-          if (!currentPrice || !slVal || qtyVal <= 0) return null;
-
-          const slDistance = Math.abs(currentPrice - slVal);
-          const riskDollar = slDistance * qtyVal * contractSize;
+          const riskDollar = Math.abs(currentExecPrice - slVal) * qtyVal * contractSize;
           const balance = accountBalance || 0;
           const riskPct = balance > 0 ? (riskDollar / balance) * 100 : 0;
-          const tpDollar = tpVal ? Math.abs(tpVal - currentPrice) * qtyVal * contractSize : null;
+          const tpDollar = tpVal ? Math.abs(tpVal - currentExecPrice) * qtyVal * contractSize : null;
           const rrRatio = tpDollar && riskDollar > 0 ? tpDollar / riskDollar : null;
-
-          const riskColor =
-            riskPct > 5 ? "text-destructive" : riskPct > 2 ? "text-warning" : "text-buy";
+          const riskColor = riskPct > 3 ? "text-[#E53935]" : riskPct > 1.5 ? "text-amber-400" : "text-[#31B545]";
 
           return (
-            <div className="bg-secondary/50 rounded p-2 text-[10px] space-y-1 border border-border/50">
-              <div className="flex items-center gap-1 mb-1">
-                <AlertTriangle className={cn("h-3 w-3", riskColor)} />
-                <span className="font-semibold text-[10px] uppercase tracking-wider text-muted-foreground">
-                  Risk Analysis
-                </span>
+            <div className="rounded-2xl bg-[#0E1621] border border-[#232E3C] p-3 text-[11px] space-y-1.5">
+              <div className="flex items-center gap-1.5 font-bold text-white">
+                <AlertTriangle className={cn("h-3.5 w-3.5", riskColor)} />
+                تحليل المخاطرة
               </div>
               <div className="flex justify-between">
-                <span className="text-muted-foreground">Risk Amount</span>
-                <span className={cn("font-mono font-semibold", riskColor)}>
-                  {formatCurrency(riskDollar)}
+                <span className="text-[#7F91A4]">المخاطرة المتوقعة</span>
+                <span className={cn("font-mono font-bold ltr-nums", riskColor)}>
+                  {formatCurrency(riskDollar)} ({riskPct.toFixed(2)}%)
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Risk % of Balance</span>
-                <span className={cn("font-mono font-semibold", riskColor)}>
-                  {riskPct.toFixed(2)}%
-                </span>
-              </div>
-              {tpDollar != null && (
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">Reward</span>
-                  <span className="font-mono text-buy">{formatCurrency(tpDollar)}</span>
-                </div>
-              )}
               {rrRatio != null && (
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">R:R Ratio</span>
-                  <span
-                    className={cn(
-                      "font-mono font-semibold",
-                      rrRatio >= 2 ? "text-buy" : rrRatio >= 1 ? "text-foreground" : "text-sell",
-                    )}
-                  >
+                  <span className="text-[#7F91A4]">نسبة العائد للمخاطرة</span>
+                  <span className="font-mono font-bold text-[#2AABEE] ltr-nums">
                     1:{rrRatio.toFixed(2)}
                   </span>
-                </div>
-              )}
-              {riskPct > 5 && (
-                <div className="text-destructive text-[9px] flex items-center gap-1 mt-1">
-                  <AlertTriangle className="h-2.5 w-2.5" />
-                  High risk — exceeds 5% of balance
                 </div>
               )}
             </div>
           );
         })()}
 
-        {/* Margin info */}
-        {symbolInfo && tick && (
-          <div className="bg-secondary rounded p-2 text-[10px] space-y-1">
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Contract Size</span>
-              <span>{symbolInfo.contractSize?.toLocaleString()}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Margin Required</span>
-              <span>
-                {formatCurrency(
-                  (parseFloat(quantity) || 0) *
-                    (symbolInfo.contractSize ?? 0) *
-                    (side === "BUY" ? tick.ask : tick.bid) *
-                    ((symbolInfo.marginPercent ?? 0) / 100),
-                )}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Commission</span>
-              <span>
-                {formatCurrency((symbolInfo.commission ?? 0) * (parseFloat(quantity) || 0))}
-              </span>
-            </div>
+        {/* Margin & Commission Summary */}
+        <div className="rounded-2xl bg-[#0E1621] border border-[#232E3C] p-3 text-[11px] space-y-1.5">
+          <div className="flex justify-between">
+            <span className="text-[#7F91A4]">حجم العقد</span>
+            <span className="font-mono text-white ltr-nums">{contractSize.toLocaleString("en-US")}</span>
           </div>
-        )}
+          <div className="flex justify-between">
+            <span className="text-[#7F91A4]">الهامش المطلوب</span>
+            <span className="font-mono font-bold text-white ltr-nums">
+              {formatCurrency(requiredMargin)}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-[#7F91A4]">العمولة المقدرة</span>
+            <span className="font-mono text-amber-400 ltr-nums">
+              {formatCurrency(estCommission)}
+            </span>
+          </div>
+        </div>
 
-        {isDemo && (
-          <div className="bg-amber-500/10 border border-amber-500/30 rounded p-2 text-center">
-            <p className="text-amber-400 text-[10px] font-semibold uppercase tracking-wider">
-              Demo Mode
-            </p>
-            <p className="text-muted-foreground text-[10px] mt-0.5">
-              Trading is disabled in demo mode
-            </p>
-          </div>
-        )}
-        {!isDemo && !isFeedConnected && <DisconnectedTradingBanner />}
-        <Button
-          variant={side === "BUY" ? "buy" : "sell"}
-          className="w-full"
+        {!isFeedConnected && <DisconnectedTradingBanner />}
+
+        <button
           onClick={handleSubmit}
-          loading={placeOrder.isPending}
-          disabled={!accountId || placeOrder.isPending || isDemo || !isFeedConnected}
+          disabled={!accountId || placeOrder.isPending || !isFeedConnected}
+          className={cn(
+            "w-full rounded-2xl py-3.5 text-sm font-extrabold text-white transition-all active:scale-[0.98] disabled:opacity-50 shadow-lg",
+            side === "BUY"
+              ? "bg-[#31B545] hover:bg-[#2ca23e] shadow-[#31B545]/20"
+              : "bg-[#E53935] hover:bg-[#d32f2f] shadow-[#E53935]/20",
+          )}
         >
-          {isDemo
-            ? "Demo — Trading Disabled"
+          {!accountId
+            ? "اختر باقة تحدي للبدء"
             : !isFeedConnected
-              ? "Disconnected — Trading Disabled"
+              ? "انقطع الاتصال"
               : placeOrder.isPending
-                ? "Placing…"
-                : `${side === "BUY" ? "Buy" : "Sell"} ${quantity} ${symbol}`}
-        </Button>
-
-        {placeOrder.isError && (
-          <p className="text-destructive text-xs mt-1 p-1.5 bg-destructive/10 rounded">
-            {(placeOrder.error as { message?: string } | null)?.message || "Order failed"}
-          </p>
-        )}
-        {placeOrder.isSuccess && (
-          <p className="text-buy text-xs mt-1 p-1.5 bg-buy/10 rounded">Order placed successfully</p>
-        )}
+                ? "جاري التنفيذ..."
+                : `${side === "BUY" ? "تنفيذ شراء" : "تنفيذ بيع"} ${quantity} ${symbol}`}
+        </button>
       </div>
     </div>
   );

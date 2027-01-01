@@ -429,7 +429,7 @@ function buildTickBar(
   isContinuation: boolean,
   bucketTime: Time,
   mid: number,
-  ctx: RtCtx,
+  _ctx: RtCtx,
 ): CandlestickData<Time> | null {
   if (!Number.isFinite(mid) || mid <= 0) return null;
   // Guard against extreme price corruptions / mismatched symbol ticks
@@ -1547,8 +1547,8 @@ export function ChartPanel({
       },
       watermark: {
         visible: true,
-        text: selectedSymbol,
-        fontSize: 56,
+        text: `TeleTrade • ${selectedSymbol}`,
+        fontSize: 44,
         color: colors.watermark,
         horzAlign: "center",
         vertAlign: "center",
@@ -1738,8 +1738,8 @@ export function ChartPanel({
     chartRef.current?.applyOptions({
       watermark: {
         visible: chartPrefs.showWatermark,
-        text: selectedSymbol,
-        fontSize: 56,
+        text: `TeleTrade • ${selectedSymbol}`,
+        fontSize: 44,
         color: colors.watermark,
         horzAlign: "center",
         vertAlign: "center",
