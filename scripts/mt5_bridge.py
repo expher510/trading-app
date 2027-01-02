@@ -39,7 +39,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger("teletrade_mt5_bridge")
 
-MT5_PATH = os.environ.get("MT5_PATH", r"C:\Program Files\MetaTrader 5\terminal64.exe")
+MT5_PATH = os.environ.get("MT5_PATH", r"C:\Program Files\MetaTrader 5\terminal64.exe").replace("/", "\\")
+MT5_PORTABLE = os.environ.get("MT5_PORTABLE", "true").lower() in ("1", "true", "yes")
 MT5_LOGIN = int(os.environ.get("MT5_LOGIN", "0") or "0")
 MT5_PASSWORD = os.environ.get("MT5_PASSWORD", "")
 MT5_SERVER = os.environ.get("MT5_SERVER", "")
@@ -54,16 +55,16 @@ TRACKED_SYMBOLS = [
 ]
 
 SYMBOL_ALIASES = {
-    "XAUUSD": ["XAUUSD", "GOLD", "XAUUSD.r", "XAUUSD.pro", "XAUUSDm", "XAUUSD.raw", "XAUUSD_i"],
-    "BTCUSD": ["BTCUSD", "BTCUSDT", "BTCUSDm", "BTCUSD.r", "BTCUSD.pro"],
-    "ETHUSD": ["ETHUSD", "ETHUSDT", "ETHUSDm", "ETHUSD.r", "ETHUSD.pro"],
-    "SOLUSD": ["SOLUSD", "SOLUSDT", "SOLUSDm", "SOLUSD.r"],
-    "BNBUSD": ["BNBUSD", "BNBUSDT", "BNBUSDm", "BNBUSD.r"],
-    "XRPUSD": ["XRPUSD", "XRPUSDT", "XRPUSDm", "XRPUSD.r"],
-    "ADAUSD": ["ADAUSD", "ADAUSDT", "ADAUSDm", "ADAUSD.r"],
+    "XAUUSD": ["XAUUSD", "XAUUSD#", "GOLD#", "GOLD", "XAUUSD.r", "XAUUSD.pro", "XAUUSDm", "XAUUSD.raw", "XAUUSD_i"],
+    "BTCUSD": ["BTCUSD#", "BTCUSD", "BTCUSDT", "BTCUSDm", "BTCUSD.r", "BTCUSD.pro"],
+    "ETHUSD": ["ETHUSD#", "ETHUSD", "ETHUSDT", "ETHUSDm", "ETHUSD.r", "ETHUSD.pro"],
+    "SOLUSD": ["SOLUSD#", "SOLUSD", "SOLUSDT", "SOLUSDm", "SOLUSD.r"],
+    "BNBUSD": ["BNBUSD#", "BNBUSD", "BNBUSDT", "BNBUSDm", "BNBUSD.r"],
+    "XRPUSD": ["XRPUSD#", "XRPUSD", "XRPUSDT", "XRPUSDm", "XRPUSD.r"],
+    "ADAUSD": ["ADAUSD#", "ADAUSD", "ADAUSDT", "ADAUSDm", "ADAUSD.r"],
 }
 
-COMMON_SUFFIXES = ["", ".r", ".pro", "m", ".raw", "_i", ".a", ".c", "#"]
+COMMON_SUFFIXES = ["#", "", ".r", ".pro", "m", ".raw", "_i", ".a", ".c"]
 
 # MetaTrader5 C-extension is NOT thread-safe: serialize all calls with this lock.
 mt5_lock = threading.Lock()
@@ -161,6 +162,7 @@ def connect_mt5_locked() -> bool:
             login=MT5_LOGIN,
             password=MT5_PASSWORD,
             server=MT5_SERVER,
+            portable=MT5_PORTABLE,
             timeout=60000,
         )
         if ok and is_mt5_connected_locked():

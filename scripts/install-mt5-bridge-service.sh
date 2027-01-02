@@ -18,10 +18,11 @@ chmod 700 "${ENV_DIR}"
 if [ ! -f "${ENV_FILE}" ]; then
   TOKEN=$(openssl rand -hex 24)
   cat > "${ENV_FILE}" <<EOF
-MT5_PATH=C:\\Program Files\\MetaTrader 5\\terminal64.exe
+MT5_PATH=C:/Program Files/MetaTrader 5/terminal64.exe
 MT5_LOGIN=
 MT5_PASSWORD=
 MT5_SERVER=
+MT5_PORTABLE=true
 MT5_BRIDGE_HOST=0.0.0.0
 MT5_BRIDGE_PORT=8009
 MT5_BRIDGE_TOKEN=${TOKEN}
@@ -55,6 +56,7 @@ Requires=teletrade-xvfb.service
 Type=simple
 Environment=DISPLAY=${DISPLAY_NUM}
 Environment=WINEPREFIX=${WINE_PREFIX}
+Environment=WINEDLLOVERRIDES=mscoree,mshtml=
 Environment=WINEDEBUG=-all
 EnvironmentFile=${ENV_FILE}
 ExecStart=/usr/bin/wine "${WINE_PYTHON}" -u "${BRIDGE_SCRIPT}"
